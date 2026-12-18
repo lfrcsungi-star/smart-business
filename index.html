@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <!-- © 2026 Smart Asst. — ผู้ช่วยหลังบ้าน. สงวนลิขสิทธิ์. ห้ามคัดลอก ทำซ้ำ ดัดแปลง หรือนำไปใช้ซ้ำโดยไม่ได้รับอนุญาตเป็นลายลักษณ์อักษร -->
-<html lang="th"><head><meta charset="utf-8">
+<html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Business Management</title><link rel="icon" href="sbm-icon.png"><link rel="apple-touch-icon" href="sbm-icon.png">
 <style>
 :root{--ink:#14332e;--bg:#eef3f0;--card:#fff;--line:#cfdcd6;--main:#0f6b5c;--red:#b3362c;--gold:#c58a12}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 'Sarabun',system-ui,sans-serif}
@@ -36,7 +37,7 @@ document.addEventListener('contextmenu',e=>e.preventDefault());
 document.addEventListener('keydown',e=>{if(e.key=='F12'||(e.ctrlKey&&e.shiftKey&&['I','J','C'].includes(e.key))||(e.ctrlKey&&e.key=='u'))e.preventDefault()});
 </script>
 </head><body>
-<header><b>🛍️ Smart Business Management</b> <span id="status"></span><nav id="nav"></nav></header>
+<header><b id="site"></b> <span id="status"></span><div class="row" style="margin:8px 0">🏪 <select id="prof" style="flex:1"></select><button id="addProf">➕ เพิ่มร้าน</button></div><nav id="nav"></nav></header>
 <main id="main"><section><h2>เข้าสู่ร้าน</h2><form id="login"><label>รหัสผ่าน (ครั้งแรกคือการตั้งรหัส อย่างน้อย 6 ตัว)<input type="password" id="pw" required minlength="6"></label><button>เปิดข้อมูล</button></form></section></main>
 <div id="box" style="position:fixed;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom,0px));background:#14332e;color:#fff;padding:12px;border-radius:8px" hidden><span id="msg"></span> <button id="yes">ตกลง</button> <button id="no">ยกเลิก</button></div>
 
@@ -58,13 +59,52 @@ function ask(text,cancel=false){
 }
 const say=t=>{ask(t)};
 const blank=()=>({parties:[],pcats:[{id:'c1',name:'ทั่วไป',code:'GEN'}],items:[],buys:[],sales:[],debts:[],pays:[],open:0,cats:{in:['ขายสินค้า','บริการ'],out:['ค่าเช่า','ค่าน้ำไฟ','เงินเดือน','อื่นๆ']},channels:['เงินสด','โอนธนาคาร']});
-const call=(fn,...a)=>new Promise((ok,no)=>google.script.run.withSuccessHandler(ok).withFailureHandler(no)[fn](...a));
+// ข้อมูลเก็บใน localStorage ของเครื่องนี้เท่านั้น รหัสเป็นเพียงตัวล็อกหน้าจอ
+async function call(fn,pw,json,rev){
+  const h=typeof pw=='object'?pw.h:[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(pw)))].join('.');
+  const saved=localStorage.getItem(PWKEY);
+  if(saved&&saved!==h)throw new Error('รหัสไม่ถูกต้อง');
+  if(!saved)localStorage.setItem(PWKEY,h);
+  sessionStorage.setItem('u'+PWKEY,h);
+  const cur=JSON.parse(localStorage.getItem(KEY)||'{"data":"{}","rev":0}');
+  if(fn=='load')return cur;
+  if(rev!==cur.rev)throw new Error('มีการบันทึกจากแท็บอื่น กรุณาโหลดหน้าใหม่');
+  localStorage.setItem(KEY,JSON.stringify({data:json,rev:rev+1}));
+  return rev+1;
+}
 
-$('#login').onsubmit=async e=>{
-  e.preventDefault();PW=$('#pw').value;$('#status').textContent='กำลังโหลด…';
+// ข้อมูลแต่ละสาขาแยกกัน สาขาแรกใช้คีย์เดิม ข้อมูลที่บันทึกไว้แล้วจึงยังอยู่
+const SITE={name:'Smart Business Management',icon:'🛍️'}; // แก้ชื่อเว็บตรงนี้ก่อนปล่อยลิงก์
+document.title=SITE.name;$('#site').textContent=SITE.icon+' '+SITE.name;
+document.head.insertAdjacentHTML('beforeend','<meta name="apple-mobile-web-app-title" content="'+esc(SITE.name)+'">');
+const LIST=JSON.parse(localStorage.getItem('sbm-profiles')||'[{"id":"","name":"ร้านหลัก"}]');
+let PROF=LIST.find(p=>p.id===localStorage.getItem('sbm-current'))||LIST[0],KEY,PWKEY;
+const setKeys=()=>{KEY='sbm-data'+PROF.id;PWKEY='sbm-pw'+PROF.id};setKeys();
+const saveList=()=>localStorage.setItem('sbm-profiles',JSON.stringify(LIST));
+const fillProf=()=>{$('#prof').innerHTML=LIST.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');$('#prof').value=PROF.id};
+function askName(old=''){return new Promise(ok=>{
+  const d=document.createElement('div');d.style.cssText='position:fixed;inset:0;background:#0007;display:flex;align-items:center;justify-content:center;z-index:99;padding:16px';
+  d.innerHTML=`<form style="background:#fff;border-radius:18px;padding:16px;width:100%;max-width:340px"><h3 style="margin:0 0 8px;color:#5b47a3">🏪 ชื่อร้าน/สาขา</h3><input id="dn" style="width:100%" maxlength="40" value="${esc(old)}"><div id="de" class="bad" style="margin-top:4px"></div><div class="row" style="margin-top:10px;justify-content:flex-end"><button type="button" id="dx" style="background:#ddd;color:#333">ยกเลิก</button><button>ตกลง</button></div></form>`;
+  document.body.appendChild(d);const i=d.querySelector('#dn');i.focus();
+  d.querySelector('#dx').onclick=()=>{d.remove();ok('')};
+  d.querySelector('form').onsubmit=e=>{e.preventDefault();const n=i.value.trim();if(!n)return;if(n!=old&&LIST.some(p=>p.name==n)){d.querySelector('#de').textContent='มีชื่อนี้แล้ว';return}d.remove();ok(n)};
+})}
+function showLogin(){
+  const first=!localStorage.getItem(PWKEY);
+  $('#main').innerHTML=`<section><h2>🔒 ${esc(PROF.name)}</h2><form id="login"><label>${first?'ตั้งรหัสผ่านของสาขานี้ (อย่างน้อย 6 ตัว)':'รหัสผ่าน'}<input type="password" id="pw" required minlength="6"></label><button>เปิดข้อมูล</button></form></section>`;
+  $('#login').onsubmit=e=>{e.preventDefault();enter($('#pw').value)};
+}
+async function enter(pw){
+  PW=pw;$('#status').textContent='กำลังโหลด…';
   try{const r=await call('load',PW);S=Object.assign(blank(),JSON.parse(r.data));rev=r.rev;$('#status').textContent='';render()}
-  catch(x){$('#status').textContent=x.message}
-};
+  catch(x){showLogin();$('#status').textContent=x.message}
+}
+// สลับสาขาโดยไม่รีโหลดหน้า และจำการปลดล็อกไว้จนกว่าจะปิดแอป
+function boot(){fillProf();const u=sessionStorage.getItem('u'+PWKEY);if(u&&u===localStorage.getItem(PWKEY))enter({h:u});else showLogin()}
+function switchTo(id){localStorage.setItem('sbm-current',id);PROF=LIST.find(p=>p.id===id)||LIST[0];setKeys();S=null;PW=null;tab=0;EDIT=null;CE=null;nLines=1;$('#nav').innerHTML='';boot()}
+function addProfile(name){const id='-'+Date.now().toString(36);LIST.push({id,name});saveList();switchTo(id)}
+$('#prof').onchange=e=>switchTo(e.target.value);
+$('#addProf').onclick=async()=>{const n=await askName();if(n)addProfile(n)};
 
 // แก้ข้อมูลบนสำเนา แล้วใช้จริงเมื่อบันทึกขึ้นออนไลน์สำเร็จเท่านั้น
 async function commit(change){
@@ -174,6 +214,7 @@ const catCard=()=>card('⚙️ ประเภทรายรับ/ค่าใ
   `<form id="catf" style="margin-top:12px">${select('ประเภท','grp',[['out','ค่าใช้จ่าย'],['in','รายรับ'],['ch','ช่องทางรับ/จ่าย']])}${field('ชื่อใหม่','name','text','','required')}<button>เพิ่ม</button></form>`);
 const pcatCard=()=>card('🗂️ หมวดหมู่สินค้า','<div>กด ✏️ เพื่อเปลี่ยนชื่อ</div>'+chipsHtml(S.pcats.map(k=>[k.id,k.name+' ('+k.code+')','p']))+
   `<form id="pcatf" style="margin-top:12px">${field('ชื่อหมวดใหม่','name','text','','required')}${field('รหัสนำหน้า SKU เช่น BAT (เว้นว่างได้)','code')}<button>เพิ่ม</button></form>`);
+const profCard=()=>card('🏪 ร้าน/สาขา','<div>กด ✏️ เพื่อเปลี่ยนชื่อ แต่ละสาขามีข้อมูลและรหัสผ่านแยกกัน</div>'+LIST.map(p=>`<span class="chip">${esc(p.name)}${p.id===PROF.id?' ✅':''}<button type="button" class="cb" data-pe="${esc(p.id)}">✏️</button><button type="button" class="cb" data-pd="${esc(p.id)}">✖️</button></span>`).join('')+'<br><br><button type="button" id="padd">➕ เพิ่มสาขา</button>');
 const PAGES=[
 ['Dashboard',dash],
 ['ซื้อสินค้า',c=>{
@@ -209,7 +250,7 @@ const PAGES=[
 }],
 ['ตั้งค่า',c=>{
   const cats=S.pcats.map(k=>[k.id,k.name+' ('+k.code+')']);
-  return catCard()+pcatCard()+
+  return profCard()+catCard()+pcatCard()+
   card('👛 เงินสดตั้งต้น',form('open',field('จำนวนเงิน','open','number',S.open,'min=""')))+
   (S.items.length?card('✏️ แก้ไขรายละเอียดสินค้า',form('edit',select('สินค้า','id',byS().map(i=>[i.id,i.sku+' '+i.name]))+field('ชื่อใหม่ (เว้นว่าง = เดิม)','name')+field('หน่วยนับ (เว้นว่าง = เดิม)','unit')+field('เตือนเมื่อเหลือ (เว้นว่าง = เดิม)','min','number'))):'')+
   card('📇 ฐานข้อมูลคู่ค้า/ลูกค้า (AP/AR)',form('party',field('ชื่อเล่น','nick','text','','required')+select('ประเภท','kind',[['ap','คู่ค้า (AP)'],['ar','ลูกค้า (AR)']])+field('ชื่อคู่ค้า/ชื่อลูกค้า','name','text','','required')+field('ที่อยู่','addr')+field('เบอร์ติดต่อ','phone','tel')+field('เลขประจำตัวผู้เสียภาษี (ไม่บังคับ)','tax')+field('เครดิต (วัน)','days','number'))+
@@ -260,7 +301,7 @@ function render(){
     if(k=='items'&&(d.buys.some(r=>r.sku==x.sku)||d.sales.some(s=>s.lines.some(l=>l.sku==x.sku)))){say('สินค้านี้มีรายการซื้อ/ขายแล้ว ลบไม่ได้');return false}
     d[k]=d[k].filter(r=>r!==x);
   }));
-  $('#backup').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:'application/json'}));a.download='backup-'+today()+'.json';a.click()};
+  $('#backup').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:'application/json'}));a.download='backup-'+PROF.name+'-'+today()+'.json';a.click()};
   $('#restore').onchange=async e=>{
     try{const j=JSON.parse(await e.target.files[0].text());if(!Array.isArray(j.items)||!Array.isArray(j.sales))throw 0;
       if(await ask('แทนที่ข้อมูลทั้งหมดด้วยไฟล์นี้?',true))commit(d=>{Object.assign(d,blank(),j)})}
@@ -342,7 +383,18 @@ function render(){
     if(e.grp){e.grp.value=CE.grp;e.grp.disabled=true}if(e.code)e.code.disabled=true;
     e.name.value=CE.grp=='p'?S.pcats.find(k=>k.id==CE.key)?.name:(CE.grp=='ch'?S.channels:S.cats[CE.grp])[CE.key];
     F.querySelector('button').textContent='บันทึกการแก้ไข';F.insertAdjacentHTML('beforeend',' <button type="button" id="ccx">ยกเลิก</button>');$('#ccx').onclick=()=>{CE=null;render()}}
+  if($('#padd'))$('#padd').onclick=async()=>{const n=await askName();if(n)addProfile(n)};
+  $$('[data-pe]').forEach(b=>b.onclick=async()=>{const p=LIST.find(x=>x.id===b.dataset.pe),n=await askName(p.name);if(n&&n!=p.name){p.name=n;saveList();fillProf();render()}});
+  $$('[data-pd]').forEach(b=>b.onclick=async()=>{
+    const p=LIST.find(x=>x.id===b.dataset.pd);
+    if(LIST.length<2){say('ต้องมีอย่างน้อย 1 สาขา');return}
+    if(!await ask('ลบ "'+p.name+'" และข้อมูลทั้งหมดของสาขานี้? กู้คืนไม่ได้ถ้าไม่มีไฟล์สำรอง',true))return;
+    localStorage.removeItem('sbm-data'+p.id);localStorage.removeItem('sbm-pw'+p.id);sessionStorage.removeItem('usbm-pw'+p.id);
+    LIST.splice(LIST.indexOf(p),1);saveList();
+    if(p===PROF)switchTo(LIST[0].id);else{fillProf();render()}
+  });
   if(EDIT)fillEdit();
 }
+boot();
 </script>
 </body></html>
