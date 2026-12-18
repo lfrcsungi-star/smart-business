@@ -53,9 +53,10 @@ const KIND={ap:'เจ้าหนี้ AP',ar:'ลูกหนี้ AR',cc:'�
 let EDIT=null,CE=null;
 let S,rev,PW,tab=0,month=today().slice(0,7),busy=false,nLines=1;
 
-function ask(text,cancel=false){
-  $('#msg').textContent=text;$('#no').hidden=!cancel;$('#box').hidden=false;
-  return new Promise(ok=>{$('#yes').onclick=()=>{$('#box').hidden=true;ok(true)};$('#no').onclick=()=>{$('#box').hidden=true;ok(false)}});
+function ask(text,cancel=false,input=false){
+  $('#msg').innerHTML=esc(text)+(input?'<br><input id="askin" style="margin-top:6px;width:90%">':'');
+  $('#no').hidden=!cancel;$('#box').hidden=false;if(input)setTimeout(()=>$('#askin')?.focus());
+  return new Promise(ok=>{$('#yes').onclick=()=>{$('#box').hidden=true;ok(input?$('#askin').value:true)};$('#no').onclick=()=>{$('#box').hidden=true;ok(false)}});
 }
 const say=t=>{ask(t)};
 const blank=()=>({parties:[],pcats:[{id:'c1',name:'ทั่วไป',code:'GEN'}],items:[],buys:[],sales:[],debts:[],pays:[],open:0,cats:{in:['ขายสินค้า','บริการ'],out:['ค่าเช่า','ค่าน้ำไฟ','เงินเดือน','อื่นๆ']},channels:['เงินสด','โอนธนาคาร']});
@@ -89,10 +90,20 @@ function askName(old=''){return new Promise(ok=>{
   d.querySelector('#dx').onclick=()=>{d.remove();ok('')};
   d.querySelector('form').onsubmit=e=>{e.preventDefault();const n=i.value.trim();if(!n)return;if(n!=old&&LIST.some(p=>p.name==n)){d.querySelector('#de').textContent='มีชื่อนี้แล้ว';return}d.remove();ok(n)};
 })}
+function pwField(id,ac){return `<label>รหัสผ่าน<span class="row" style="gap:4px"><input type="password" id="${id}" required minlength="6" autocomplete="${ac}" style="flex:1"><button type="button" data-eye="${id}" style="padding:7px 10px">👁</button></span></label>`}
+function wireEye(root){root.querySelectorAll('[data-eye]').forEach(b=>b.onclick=()=>{const i=$('#'+b.dataset.eye);i.type=i.type=='password'?'text':'password'})}
 function showLogin(){
-  const first=!localStorage.getItem(PWKEY);
-  $('#main').innerHTML=`<section><h2>🔒 ${esc(PROF.name)}</h2><form id="login"><label>${first?'ตั้งรหัสผ่านของสาขานี้ (อย่างน้อย 6 ตัว)':'รหัสผ่าน'}<input type="password" id="pw" required minlength="6"></label><button>เปิดข้อมูล</button></form></section>`;
-  $('#login').onsubmit=e=>{e.preventDefault();enter($('#pw').value)};
+  const first=!localStorage.getItem(PWKEY),hint=localStorage.getItem(PWKEY+'-hint');
+  $('#main').innerHTML=`<section><h2>🔒 ${esc(PROF.name)}</h2><form id="login">${first?'<div>ตั้งรหัสผ่านของสาขานี้ (อย่างน้อย 6 ตัว)</div>':''}${pwField('pw',first?'new-password':'current-password')}${first?field('อีเมลหรือเบอร์โทร (ไว้ช่วยกู้รหัส ไม่บังคับ)','hint'):''}<button>เปิดข้อมูล</button></form>${first?'':'<button type="button" id="forgot" style="background:none;color:#7a61c9;padding:4px 0">ลืมรหัสผ่าน?</button>'}</section>`;
+  wireEye($('#main'));
+  $('#login').onsubmit=e=>{e.preventDefault();if(first){const h=$('#hint')?.value.trim();if(h)localStorage.setItem(PWKEY+'-hint',h)}enter($('#pw').value)};
+  if($('#forgot'))$('#forgot').onclick=async()=>{
+    if(!hint){say('ไม่ได้ตั้งอีเมล/เบอร์โทรสำหรับกู้รหัสไว้ จึงรีเซ็ตให้ไม่ได้ กรุณาติดต่อผู้ดูแลหรือใช้ไฟล์สำรองเพื่อเริ่มใหม่');return}
+    const t=await ask('พิมพ์อีเมล/เบอร์โทรที่เคยตั้งไว้ เพื่อยืนยันตัวตนและตั้งรหัสผ่านใหม่ (ข้อมูลเดิมในร้านนี้จะยังอยู่ครบ):',true,true);
+    if(t===false)return;
+    if((t||'').trim().toLowerCase()!==hint.toLowerCase()){say('ไม่ตรงกับที่เคยตั้งไว้');return}
+    localStorage.removeItem(PWKEY);sessionStorage.removeItem('u'+PWKEY);say('ยืนยันแล้ว กรุณาตั้งรหัสผ่านใหม่');showLogin();
+  };
 }
 async function enter(pw){
   PW=pw;$('#status').textContent='กำลังโหลด…';
