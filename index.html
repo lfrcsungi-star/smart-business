@@ -98,11 +98,15 @@ function showLogin(){
   wireEye($('#main'));
   $('#login').onsubmit=e=>{e.preventDefault();if(first){const h=$('#hint')?.value.trim();if(h)localStorage.setItem(PWKEY+'-hint',h)}enter($('#pw').value)};
   if($('#forgot'))$('#forgot').onclick=async()=>{
-    if(!hint){say('ไม่ได้ตั้งอีเมล/เบอร์โทรสำหรับกู้รหัสไว้ จึงรีเซ็ตให้ไม่ได้ กรุณาติดต่อผู้ดูแลหรือใช้ไฟล์สำรองเพื่อเริ่มใหม่');return}
-    const t=await ask('พิมพ์อีเมล/เบอร์โทรที่เคยตั้งไว้ เพื่อยืนยันตัวตนและตั้งรหัสผ่านใหม่ (ข้อมูลเดิมในร้านนี้จะยังอยู่ครบ):',true,true);
-    if(t===false)return;
-    if((t||'').trim().toLowerCase()!==hint.toLowerCase()){say('ไม่ตรงกับที่เคยตั้งไว้');return}
-    localStorage.removeItem(PWKEY);sessionStorage.removeItem('u'+PWKEY);say('ยืนยันแล้ว กรุณาตั้งรหัสผ่านใหม่');showLogin();
+    if(hint){
+      const t=await ask('พิมพ์อีเมล/เบอร์โทรที่เคยตั้งไว้ เพื่อยืนยันตัวตนและตั้งรหัสผ่านใหม่ (ข้อมูลเดิมในร้านนี้จะยังอยู่ครบ):',true,true);
+      if(t===false)return;
+      if((t||'').trim().toLowerCase()===hint.toLowerCase()){localStorage.removeItem(PWKEY);sessionStorage.removeItem('u'+PWKEY);say('ยืนยันแล้ว กรุณาตั้งรหัสผ่านใหม่');showLogin();return}
+      if(!await ask('ไม่ตรงกับที่เคยตั้งไว้ ต้องการล้างรหัสผ่านเดิมเลยไหม? (ข้อมูลร้าน "'+PROF.name+'" จะยังอยู่ครบ ไม่ถูกลบ)',true))return;
+    }else{
+      if(!await ask('ไม่ได้ตั้งอีเมล/เบอร์โทรไว้สำหรับยืนยัน ต้องการล้างรหัสผ่านเดิมของ "'+PROF.name+'" เลยไหม? (ข้อมูลร้านจะยังอยู่ครบ ไม่ถูกลบ)',true))return;
+    }
+    localStorage.removeItem(PWKEY);sessionStorage.removeItem('u'+PWKEY);say('ล้างรหัสผ่านเดิมแล้ว กรุณาตั้งรหัสผ่านใหม่');showLogin();
   };
 }
 async function enter(pw){
@@ -225,6 +229,9 @@ const catCard=()=>card('⚙️ ประเภทรายรับ/ค่าใ
   `<form id="catf" style="margin-top:12px">${select('ประเภท','grp',[['out','ค่าใช้จ่าย'],['in','รายรับ'],['ch','ช่องทางรับ/จ่าย']])}${field('ชื่อใหม่','name','text','','required')}<button>เพิ่ม</button></form>`);
 const pcatCard=()=>card('🗂️ หมวดหมู่สินค้า','<div>กด ✏️ เพื่อเปลี่ยนชื่อ</div>'+chipsHtml(S.pcats.map(k=>[k.id,k.name+' ('+k.code+')','p']))+
   `<form id="pcatf" style="margin-top:12px">${field('ชื่อหมวดใหม่','name','text','','required')}${field('รหัสนำหน้า SKU เช่น BAT (เว้นว่างได้)','code')}<button>เพิ่ม</button></form>`);
+const pwCard=()=>card('🔑 จัดการรหัสผ่านและข้อมูลกู้คืน (ของสาขา "'+PROF.name+'")',
+  `<form id="pwm">${pwField('old_pw','current-password').replace('รหัสผ่าน','รหัสผ่านเดิม')}${pwField('new_pw','new-password').replace('รหัสผ่าน','รหัสผ่านใหม่ (อย่างน้อย 6 ตัว)')}<button>บันทึกรหัสผ่านใหม่</button></form>`+
+  `<form id="hintm" style="margin-top:10px">${field('อีเมล/เบอร์โทรสำหรับกู้รหัส (เว้นว่าง = ไม่ตั้ง)','hint','text',localStorage.getItem(PWKEY+'-hint')||'')}<button>บันทึก</button> <button type="button" id="hintclear" style="background:#e5586b">ล้างข้อมูลนี้</button></form>`);
 const profCard=()=>card('🏪 ร้าน/สาขา','<div>กด ✏️ เพื่อเปลี่ยนชื่อ แต่ละสาขามีข้อมูลและรหัสผ่านแยกกัน</div>'+LIST.map(p=>`<span class="chip">${esc(p.name)}${p.id===PROF.id?' ✅':''}<button type="button" class="cb" data-pe="${esc(p.id)}">✏️</button><button type="button" class="cb" data-pd="${esc(p.id)}">✖️</button></span>`).join('')+'<br><br><button type="button" id="padd">➕ เพิ่มสาขา</button>');
 const PAGES=[
 ['Dashboard',dash],
@@ -261,7 +268,7 @@ const PAGES=[
 }],
 ['ตั้งค่า',c=>{
   const cats=S.pcats.map(k=>[k.id,k.name+' ('+k.code+')']);
-  return profCard()+catCard()+pcatCard()+
+  return profCard()+pwCard()+catCard()+pcatCard()+
   card('👛 เงินสดตั้งต้น',form('open',field('จำนวนเงิน','open','number',S.open,'min=""')))+
   (S.items.length?card('✏️ แก้ไขรายละเอียดสินค้า',form('edit',select('สินค้า','id',byS().map(i=>[i.id,i.sku+' '+i.name]))+field('ชื่อใหม่ (เว้นว่าง = เดิม)','name')+field('หน่วยนับ (เว้นว่าง = เดิม)','unit')+field('เตือนเมื่อเหลือ (เว้นว่าง = เดิม)','min','number'))):'')+
   card('📇 ฐานข้อมูลคู่ค้า/ลูกค้า (AP/AR)',form('party',field('ชื่อเล่น','nick','text','','required')+select('ประเภท','kind',[['ap','คู่ค้า (AP)'],['ar','ลูกค้า (AR)']])+field('ชื่อคู่ค้า/ชื่อลูกค้า','name','text','','required')+field('ที่อยู่','addr')+field('เบอร์ติดต่อ','phone','tel')+field('เลขประจำตัวผู้เสียภาษี (ไม่บังคับ)','tax')+field('เครดิต (วัน)','days','number'))+
@@ -394,6 +401,15 @@ function render(){
     if(e.grp){e.grp.value=CE.grp;e.grp.disabled=true}if(e.code)e.code.disabled=true;
     e.name.value=CE.grp=='p'?S.pcats.find(k=>k.id==CE.key)?.name:(CE.grp=='ch'?S.channels:S.cats[CE.grp])[CE.key];
     F.querySelector('button').textContent='บันทึกการแก้ไข';F.insertAdjacentHTML('beforeend',' <button type="button" id="ccx">ยกเลิก</button>');$('#ccx').onclick=()=>{CE=null;render()}}
+  if($('#pwm')){wireEye($('#pwm'));$('#pwm').onsubmit=async e=>{
+    e.preventDefault();const f=e.target.elements;
+    if(f.old_pw.value!==PW){say('รหัสเดิมไม่ถูกต้อง');return}
+    if(f.new_pw.value.length<6){say('รหัสใหม่ต้องยาวอย่างน้อย 6 ตัว');return}
+    const h=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(f.new_pw.value)))].join('.');
+    localStorage.setItem(PWKEY,h);PW=f.new_pw.value;say('เปลี่ยนรหัสผ่านแล้ว');render();
+  }}
+  if($('#hintm'))$('#hintm').onsubmit=e=>{e.preventDefault();const v=e.target.elements.hint.value.trim();if(v)localStorage.setItem(PWKEY+'-hint',v);else localStorage.removeItem(PWKEY+'-hint');say('บันทึกแล้ว');render()};
+  if($('#hintclear'))$('#hintclear').onclick=()=>{localStorage.removeItem(PWKEY+'-hint');say('ล้างข้อมูลนี้แล้ว');render()};
   if($('#padd'))$('#padd').onclick=async()=>{const n=await askName();if(n)addProfile(n)};
   $$('[data-pe]').forEach(b=>b.onclick=async()=>{const p=LIST.find(x=>x.id===b.dataset.pe),n=await askName(p.name);if(n&&n!=p.name){p.name=n;saveList();fillProf();render()}});
   $$('[data-pd]').forEach(b=>b.onclick=async()=>{
