@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- © 2026 Smart Asst. — ผู้ช่วยหลังบ้าน. สงวนลิขสิทธิ์. ห้ามคัดลอก ทำซ้ำ ดัดแปลง หรือนำไปใช้ซ้ำโดยไม่ได้รับอนุญาตเป็นลายลักษณ์อักษร -->
 <html lang="th"><head><meta charset="utf-8">
 <style>
 :root{--ink:#14332e;--bg:#eef3f0;--card:#fff;--line:#cfdcd6;--main:#0f6b5c;--red:#b3362c;--gold:#c58a12}
@@ -27,7 +28,14 @@ th{background:#f4f0ff}.del{background:none}.bars i{border-radius:6px 6px 0 0}
 .pn{background:#fff;border-radius:18px;padding:14px;margin-bottom:12px;box-shadow:0 3px 14px #8b72d61f}.pn h2{color:#5b47a3}
 .g2{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px}
 .chip{display:inline-flex;align-items:center;gap:3px;background:#ece7ff;border-radius:20px;padding:3px 4px 3px 12px;margin:3px}.cb{background:#fff;border-radius:50%;padding:2px 6px;font-size:12px}
-</style></head><body>
+</style><script>
+// มาตรการกันลอกเบื้องต้น (ไม่สามารถกันดูซอร์สโค้ดเว็บได้ 100% เพราะเบราว์เซอร์ต้องโหลดโค้ดมาแสดงผลเสมอ)
+console.log('%c© 2026 Smart Asst. ผู้ช่วยหลังบ้าน','font-size:16px;font-weight:bold;color:#7a61c9');
+console.log('ห้ามคัดลอก ทำซ้ำ หรือดัดแปลงโค้ดนี้โดยไม่ได้รับอนุญาต');
+document.addEventListener('contextmenu',e=>e.preventDefault());
+document.addEventListener('keydown',e=>{if(e.key=='F12'||(e.ctrlKey&&e.shiftKey&&['I','J','C'].includes(e.key))||(e.ctrlKey&&e.key=='u'))e.preventDefault()});
+</script>
+</head><body>
 <header><b>🛍️ Smart Business Management</b> <span id="status"></span><nav id="nav"></nav></header>
 <main id="main"><section><h2>เข้าสู่ร้าน</h2><form id="login"><label>รหัสผ่าน (ครั้งแรกคือการตั้งรหัส อย่างน้อย 6 ตัว)<input type="password" id="pw" required minlength="6"></label><button>เปิดข้อมูล</button></form></section></main>
 <div id="box" style="position:fixed;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom,0px));background:#14332e;color:#fff;padding:12px;border-radius:8px" hidden><span id="msg"></span> <button id="yes">ตกลง</button> <button id="no">ยกเลิก</button></div>
@@ -243,7 +251,7 @@ function render(){
   if(Object.keys(mg).length){S.buys.forEach(b=>b.sku=mg[b.sku]||b.sku);S.sales.forEach(s=>s.lines.forEach(l=>l.sku=mg[l.sku]||l.sku))}
   const c=calc(S);
   $('#nav').innerHTML=PAGES.map((p,i)=>`<button class="${i==tab?'on':''}" data-tab="${i}"><span>${['📊','🛒','📦','🧾','💰','🤝','⚙️'][i]}</span>${p[0]}</button>`).join('');
-  $('#main').innerHTML=PAGES[tab][1](c)+'<div class="row"><button id="backup">⬇️ ดาวน์โหลดไฟล์สำรอง</button><label>กู้คืนจากไฟล์<input type="file" id="restore" accept=".json"></label></div>';
+  $('#main').innerHTML=PAGES[tab][1](c)+'<div style="text-align:center;font-size:12px;color:#9b96ad;margin-top:16px">© 2026 Smart Asst. ผู้ช่วยหลังบ้าน สงวนลิขสิทธิ์</div><div class="row"><button id="backup">⬇️ ดาวน์โหลดไฟล์สำรอง</button><label>กู้คืนจากไฟล์<input type="file" id="restore" accept=".json"></label></div>';
   $$('[data-tab]').forEach(b=>b.onclick=()=>{tab=+b.dataset.tab;nLines=1;render()});
   if($('#month'))$('#month').onchange=e=>{month=e.target.value||month;render()};
   if($('#sale')){drawLines();$('#sale [name=type]').onchange=drawLines;$('#n').oninput=e=>{nLines=Math.min(30,Math.max(1,+e.target.value||1));drawLines()}}
