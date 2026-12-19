@@ -59,7 +59,7 @@ function ask(text,cancel=false,input=false){
   return new Promise(ok=>{$('#yes').onclick=()=>{$('#box').hidden=true;ok(input?$('#askin').value:true)};$('#no').onclick=()=>{$('#box').hidden=true;ok(false)}});
 }
 const say=t=>{ask(t)};
-const blank=()=>({parties:[],pcats:[{id:'c1',name:'ทั่วไป',code:'GEN'}],items:[],buys:[],sales:[],debts:[],pays:[],open:0,cats:{in:['ขายสินค้า','บริการ'],out:['ค่าเช่า','ค่าน้ำไฟ','เงินเดือน','อื่นๆ']},channels:['เงินสด','โอนธนาคาร']});
+const blank=()=>({costMethod:'avg',avgMonths:1,parties:[],pcats:[{id:'c1',name:'ทั่วไป',code:'GEN'}],items:[],buys:[],sales:[],debts:[],pays:[],open:0,cats:{in:['ขายสินค้า','บริการ'],out:['ค่าเช่า','ค่าน้ำไฟ','เงินเดือน','อื่นๆ']},channels:['เงินสด','โอนธนาคาร']});
 // ข้อมูลเก็บใน localStorage ของเครื่องนี้เท่านั้น รหัสเป็นเพียงตัวล็อกหน้าจอ
 async function call(fn,pw,json,rev){
   const h=typeof pw=='object'?pw.h:[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(pw)))].join('.');
@@ -133,25 +133,50 @@ async function commit(change){
 }
 
 // คำนวณสต๊อค ต้นทุนเฉลี่ย หนี้ และเงินสด จากรายการทั้งหมด
+// ปฏิทิน: ถัวตามช่วงเวลาที่ล็อกกับปฏิทิน (N=1 รายเดือน, N=12 รายปี, N=0 ถัวทั้งหมดไม่แบ่งช่วง)
+function bucketKey(d,N){const[y,m]=d.split('-').map(Number);return Math.floor((y*12+(m-1))/N)}
+function buildCostIdx(D){
+  const method=D.costMethod||'avg',N=Math.max(0,+D.avgMonths||0);
+  const bySku={};D.buys.forEach(b=>{(bySku[b.sku]=bySku[b.sku]||[]).push(b)});
+  const idx={};
+  for(const sku in bySku){
+    const rows=[...bySku[sku]].sort((a,b)=>a.date.localeCompare(b.date));
+    if(method=='latest')idx[sku]=rows.map(r=>({k:r.date,cost:r.cost}));
+    else{
+      const g={};
+      rows.forEach(r=>{const k=N>0?bucketKey(r.date,N):0,o=g[k]=g[k]||{k,qty:0,amt:0};o.qty+=+r.qty;o.amt+=r.qty*r.cost});
+      idx[sku]=Object.keys(g).map(Number).sort((a,b)=>a-b).map(k=>({k,cost:g[k].amt/g[k].qty}));
+    }
+  }
+  return{idx,method,N};
+}
+function costAt(ci,sku,date,cost0){
+  const rows=ci.idx[sku];if(!rows||!rows.length)return cost0;
+  const target=ci.method=='latest'?date:(ci.N>0?bucketKey(date,ci.N):0);
+  let c=cost0;for(const r of rows){if(r.k<=target)c=r.cost;else break}
+  return c;
+}
 function calc(D){
   const stock={},cogs={},debts=D.debts.map(d=>({...d})),flow=[];
   D.items.forEach(i=>stock[i.sku]={...i,q:+i.qty0,avg:+i.cost0,sold:0});
+  const ci=buildCostIdx(D);
   const ev=[...D.buys.map(x=>({...x,t:0})),...D.sales.map(x=>({...x,t:1}))].sort((a,b)=>a.date.localeCompare(b.date)||a.t-b.t);
   for(const e of ev){
     let amt=0;
     if(!e.t){
       const s=stock[e.sku];amt=e.qty*e.cost;
-      if(s){s.avg=s.q>0?(s.q*s.avg+amt)/(s.q+ +e.qty):+e.cost;s.q+=+e.qty}
+      if(s)s.q+=+e.qty;
     }else{
       amt=sum(e.lines,l=>l.qty*l.price);
       cogs[e.id]=0;
-      e.lines.forEach(l=>{const s=stock[l.sku];if(e.type=='in'&&s){s.q-=+l.qty;cogs[e.id]+=l.qty*s.avg;s.sold+=+l.qty}});
+      e.lines.forEach(l=>{const s=stock[l.sku];if(e.type=='in'&&s){const uc=costAt(ci,l.sku,e.date,s.cost0);s.q-=+l.qty;cogs[e.id]+=l.qty*uc;s.sold+=+l.qty}});
     }
     const isIn=e.t&&e.type=='in';
     if(e.pay=='@open')continue;
     if(e.pay[0]=='@')debts.push({date:e.date,kind:e.pay.slice(1),party:e.party,amt,days:e.days});
     else flow.push({date:e.date,ch:e.pay,amt:isIn?amt:-amt,note:isIn?'รายรับ':e.t?'ค่าใช้จ่าย':'ซื้อสินค้า'});
   }
+  Object.values(stock).forEach(s=>{s.avg=costAt(ci,s.sku,today(),s.cost0)});
   D.pays.forEach(p=>flow.push({date:p.date,ch:p.channel,amt:p.kind=='ar'?+p.amt:-p.amt,note:(p.kind=='ar'?'รับชำระ ':'จ่ายหนี้ ')+p.party}));
   // ยอดชำระตัดหนี้ก้อนเก่าสุดก่อน
   const paid={};D.pays.forEach(p=>{const k=p.kind+'|'+p.party;paid[k]=(paid[k]||0)+ +p.amt});
@@ -227,6 +252,10 @@ const chipsHtml=a=>a.map(([k,n,g])=>`<span class="chip">${esc(n)}<button type="b
 const catCard=()=>card('⚙️ ประเภทรายรับ/ค่าใช้จ่าย และช่องทางรับ-จ่าย','<div>กด ✏️ เพื่อเปลี่ยนชื่อ รายการเดิมจะเปลี่ยนตามอัตโนมัติ</div>'+
   [['out','ค่าใช้จ่าย',S.cats.out],['in','รายรับ',S.cats.in],['ch','ช่องทางรับ/จ่าย',S.channels]].map(([g,t,a])=>`<h4 style="margin:10px 0 2px">${t}</h4>`+chipsHtml(a.map((n,i)=>[i,n,g]))).join('')+
   `<form id="catf" style="margin-top:12px">${select('ประเภท','grp',[['out','ค่าใช้จ่าย'],['in','รายรับ'],['ch','ช่องทางรับ/จ่าย']])}${field('ชื่อใหม่','name','text','','required')}<button>เพิ่ม</button></form>`);
+const costCard=()=>card('⚖️ วิธีคิดต้นทุนสินค้า',
+  '<div>มีผลกับต้นทุนเฉลี่ยในหน้าคลังสินค้า ต้นทุนขาย (COGS) และกำไรใน Dashboard</div>'+
+  form('costm',select('วิธีคำนวณ','costMethod',[['avg','ถัวเฉลี่ยตามปฏิทิน (กำหนดจำนวนเดือน)'],['latest','ต้นทุนล่าสุด (ไม่ถัว)']])+
+    field('จำนวนเดือนต่อช่วง: 1=รายเดือน, 3=ราย 3 เดือน, 12=รายปี, 0=ถัวทั้งหมด (ใช้เฉพาะโหมดถัวเฉลี่ย)','avgMonths','number',S.avgMonths,'min="0" step="1"')));
 const pcatCard=()=>card('🗂️ หมวดหมู่สินค้า','<div>กด ✏️ เพื่อเปลี่ยนชื่อ</div>'+chipsHtml(S.pcats.map(k=>[k.id,k.name+' ('+k.code+')','p']))+
   `<form id="pcatf" style="margin-top:12px">${field('ชื่อหมวดใหม่','name','text','','required')}${field('รหัสนำหน้า SKU เช่น BAT (เว้นว่างได้)','code')}<button>เพิ่ม</button></form>`);
 const pwCard=()=>card('🔑 จัดการรหัสผ่านและข้อมูลกู้คืน (ของสาขา "'+PROF.name+'")',
@@ -268,7 +297,7 @@ const PAGES=[
 }],
 ['ตั้งค่า',c=>{
   const cats=S.pcats.map(k=>[k.id,k.name+' ('+k.code+')']);
-  return profCard()+pwCard()+catCard()+pcatCard()+
+  return profCard()+pwCard()+catCard()+pcatCard()+costCard()+
   card('👛 เงินสดตั้งต้น',form('open',field('จำนวนเงิน','open','number',S.open,'min=""')))+
   (S.items.length?card('✏️ แก้ไขรายละเอียดสินค้า',form('edit',select('สินค้า','id',byS().map(i=>[i.id,i.sku+' '+i.name]))+field('ชื่อใหม่ (เว้นว่าง = เดิม)','name')+field('หน่วยนับ (เว้นว่าง = เดิม)','unit')+field('เตือนเมื่อเหลือ (เว้นว่าง = เดิม)','min','number'))):'')+
   card('📇 ฐานข้อมูลคู่ค้า/ลูกค้า (AP/AR)',form('party',field('ชื่อเล่น','nick','text','','required')+select('ประเภท','kind',[['ap','คู่ค้า (AP)'],['ar','ลูกค้า (AR)']])+field('ชื่อคู่ค้า/ชื่อลูกค้า','name','text','','required')+field('ที่อยู่','addr')+field('เบอร์ติดต่อ','phone','tel')+field('เลขประจำตัวผู้เสียภาษี (ไม่บังคับ)','tax')+field('เครดิต (วัน)','days','number'))+
@@ -363,6 +392,7 @@ function render(){
     for(const k in need)if(need[k]>st[k].q){say('สต๊อค '+k+' เหลือ '+st[k].q);return false}
     d.sales.push({id,date:v.date,type:v.type,pay:v.pay,party:v.party,days:v.days,lines});
   });
+  bind('costm',(d,v)=>{d.costMethod=v.costMethod;d.avgMonths=Math.max(0,parseInt(v.avgMonths)||0)});
   bind('catf',(d,v)=>{
     const name=v.name.trim();if(!name)return false;
     if(CE){
