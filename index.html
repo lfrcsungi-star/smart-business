@@ -49,6 +49,24 @@ const dt=s=>{if(!s)return'-';const[y,m,d]=s.split('-');return +d+' '+['ม.ค.'
 const today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const sum=(a,f)=>a.reduce((t,x)=>t+ +f(x),0);
+// เครื่องคิดเลขในช่อง: พิมพ์สูตรเลข เช่น 150*3-20 แล้วคำนวณเป็นตัวเลขตอนออกจากช่อง
+function calcExpr(v){
+  v=(v==null?'':String(v)).trim();if(v==='')return v;
+  if(!/^[0-9+\-*/(). ]+$/.test(v))return v;
+  try{const r=Function('"use strict";return('+v+')')();return isFinite(r)?+r.toFixed(6):v}catch(e){return v}
+}
+function wireCalc(root){(root||document).querySelectorAll('input.calc').forEach(i=>{if(i._w)return;i._w=1;i.addEventListener('blur',()=>{const r=calcExpr(i.value);if(r!=='')i.value=r})})}
+// ส่วนลด: lineNet = ยอดสุทธิต่อรายการ (หักส่วนลดรายการ), saleTotal = ยอดสุทธิทั้งบิล (หักส่วนลดท้ายบิลต่ออีกชั้น)
+function lineNet(l){
+  const g=+l.qty*+l.price,dv=+l.discVal||0;
+  const d=l.discType=='amt'?dv:l.discType=='pct'?g*dv/100:0;
+  return Math.max(0,g-Math.min(Math.max(d,0),g));
+}
+function saleTotal(x){
+  const sub=sum(x.lines,lineNet),dv=+x.discVal||0;
+  const d=x.discType=='amt'?dv:x.discType=='pct'?sub*dv/100:0;
+  return Math.max(0,sub-Math.min(Math.max(d,0),sub));
+}
 const KIND={ap:'เจ้าหนี้ AP',ar:'ลูกหนี้ AR',cc:'บัตรเครดิต'};
 let EDIT=null,CE=null;
 let S,rev,PW,tab=0,month=today().slice(0,7),busy=false,nLines=1;
@@ -125,7 +143,9 @@ $('#addProf').onclick=async()=>{const n=await askName();if(n)addProfile(n)};
 async function commit(change){
   if(busy)return;
   const next=JSON.parse(JSON.stringify(S));
-  if(change(next)===false)return;
+  let r;
+  try{r=change(next)}catch(ex){say('เกิดข้อผิดพลาด: '+(ex.message||ex));return}
+  if(r===false)return;
   busy=true;$('#status').textContent='กำลังบันทึก…';
   try{rev=await call('save',PW,JSON.stringify(next),rev);S=next;nLines=1;EDIT=null;CE=null;$('#status').textContent='บันทึกแล้ว';render()}
   catch(x){$('#status').textContent='ไม่สำเร็จ';say(x.message)}
@@ -167,7 +187,7 @@ function calc(D){
       const s=stock[e.sku];amt=e.qty*e.cost;
       if(s)s.q+=+e.qty;
     }else{
-      amt=sum(e.lines,l=>l.qty*l.price);
+      amt=saleTotal(e);
       cogs[e.id]=0;
       e.lines.forEach(l=>{const s=stock[l.sku];if(e.type=='in'&&s){const uc=costAt(ci,l.sku,e.date,s.cost0);s.q-=+l.qty;cogs[e.id]+=l.qty*uc;s.sold+=+l.qty}});
     }
@@ -197,7 +217,7 @@ function calc(D){
 
 function period(c,m){
   const rows=S.sales.filter(x=>x.date.startsWith(m));
-  const total=t=>sum(rows.filter(x=>x.type==t),x=>sum(x.lines,l=>l.qty*l.price));
+  const total=t=>sum(rows.filter(x=>x.type==t),x=>saleTotal(x));
   const sales=total('in'),exp=total('out'),cost=sum(rows,x=>c.cogs[x.id]||0);
   return{sales,cost,exp,gross:sales-cost,net:sales-cost-exp,rows};
 }
@@ -205,8 +225,8 @@ function period(c,m){
 // ตัวช่วยสร้างหน้า
 const card=(h,b)=>`<section><h2>${h}</h2>${b}</section>`;
 const field=(label,name,type='text',val='',extra='')=>`<label>${label}<input name="${name}" type="${type}" value="${esc(val)}" ${type=='number'?'step="any" min="0"':''} ${extra}></label>`;
-const opts=a=>a.map(o=>{const[v,t]=Array.isArray(o)?o:[o,o];return`<option value="${esc(v)}">${esc(t)}</option>`}).join('');
-const select=(label,name,a)=>`<label>${label}<select name="${name}">${opts(a)}</select></label>`;
+const opts=(a,sel)=>a.map(o=>{const[v,t]=Array.isArray(o)?o:[o,o];return`<option value="${esc(v)}" ${sel!=null&&String(v)==String(sel)?'selected':''}>${esc(t)}</option>`}).join('');
+const select=(label,name,a,sel)=>`<label>${label}<select name="${name}">${opts(a,sel)}</select></label>`;
 const form=(id,body,btn='💾 บันทึก')=>`<form id="${id}">${body}<button>${btn}</button></form>`;
 const table=(head,rows)=>rows.length?`<div class="scroll"><table><tr>${head.map(h=>`<th>${h}</th>`).join('')}</tr>${rows.map(r=>`<tr>${r.map(v=>`<td>${v}</td>`).join('')}</tr>`).join('')}</table></div>`:'ยังไม่มีรายการ';
 const kpi=a=>`<div class="kpi">${a.map(([t,v,bad])=>`<div>${t}<b class="${bad||v<0?'bad':''}">${fmt(v)}</b></div>`).join('')}</div>`;
@@ -235,8 +255,10 @@ function dash(c){
   const parts=[[p.cost,'#f5c27a'],[p.exp,'#f4a6c0'],[Math.max(p.net,0),'#6cc5a0']],tot=sum(parts,a=>a[0])||1,R=70,C=2*Math.PI*R;let off=0;
   const donut=`<svg viewBox="0 0 200 200" style="width:170px"><g transform="rotate(-90 100 100)" fill="none" stroke-width="26"><circle cx="100" cy="100" r="${R}" stroke="#eee9fb"/>${parts.map(([v,col])=>{const l=v/tot*C,s=`<circle cx="100" cy="100" r="${R}" stroke="${col}" stroke-dasharray="${l} ${C-l}" stroke-dashoffset="${-off}"/>`;off+=l;return s}).join('')}</g><text x="100" y="108" fill="#3f3d56" font-size="30" text-anchor="middle">${p.sales?Math.round(p.net/p.sales*100):0}%</text></svg>`;
   const best={},opx={};
-  p.rows.forEach(x=>x.lines.forEach(l=>{if(x.type=='in'){const k=c.stock[l.sku]?.name||l.desc||l.cat,b=best[k]=best[k]||[0,0];b[0]+=+l.qty;b[1]+=l.qty*l.price}else opx[l.cat]=(opx[l.cat]||0)+l.qty*l.price}));
-  const inflow=[...S.sales.filter(x=>x.type=='in'&&x.pay[0]!='@'&&x.date.startsWith(y)).map(x=>[x.pay,sum(x.lines,l=>l.qty*l.price)]),...S.pays.filter(q=>q.kind=='ar'&&q.date.startsWith(y)).map(q=>[q.channel,+q.amt])];
+  p.rows.forEach(x=>x.lines.forEach(l=>{if(x.type=='in'){const k=c.stock[l.sku]?.name||l.desc||l.cat,b=best[k]=best[k]||[0,0];b[0]+=+l.qty;b[1]+=lineNet(l)}else opx[l.cat]=(opx[l.cat]||0)+l.qty*l.price}));
+  const saleDisc=sum(p.rows.filter(x=>x.type=='in'),x=>sum(x.lines,l=>l.qty*l.price)-saleTotal(x));
+  const buyDisc=sum(S.buys.filter(b=>b.date.startsWith(month)),b=>+b.discAmt||0);
+  const inflow=[...S.sales.filter(x=>x.type=='in'&&x.pay[0]!='@'&&x.date.startsWith(y)).map(x=>[x.pay,saleTotal(x)]),...S.pays.filter(q=>q.kind=='ar'&&q.date.startsWith(y)).map(q=>[q.channel,+q.amt])];
   const am=Math.max(1,...[...S.sales,...S.buys,...S.pays,...S.debts].filter(r=>r.date.startsWith(y)).map(r=>+r.date.slice(5,7)));
   const ch={};inflow.forEach(([k,v])=>{const o=ch[k]=ch[k]||[0,0];o[0]++;o[1]+=v});
   const rows=Object.entries(ch).sort((a,b)=>b[1][0]-a[1][0]),top=rows.length?rows[0][1][0]:1;
@@ -245,7 +267,7 @@ function dash(c){
   pn('📊 สรุปยอดขายและกำไรปี '+y,combo)+
   `<div class="g2">`+pn('🍩 สัดส่วนของยอดขายเดือนนี้',`<div class="row" style="justify-content:center">${donut}<div><span style="color:#f5c27a">■</span> ต้นทุนขาย<br><span style="color:#f4a6c0">■</span> ค่าใช้จ่าย<br><span style="color:#6cc5a0">■</span> กำไรสุทธิ</div></div>`)+
   pn('📲 ช่องทางรับเงิน ปี '+y,table(['ช่องทาง','จำนวนครั้ง','เฉลี่ย/เดือน (÷'+am+')','ยอดรวม'],rows.map(([k,[n,t]])=>[esc(k),n+` <i style="display:inline-block;height:6px;width:${n/top*60}px;background:#9b85e0;border-radius:3px"></i>`,fmt(n/am),fmt(t)])))+`</div>`+
-  `<div class="g2">`+pn('🏆 สินค้าขายดี',table(['สินค้า','จำนวน','ยอดขาย'],Object.entries(best).sort((a,b)=>b[1][1]-a[1][1]).slice(0,5).map(([k,v])=>[esc(k),fmt(v[0]),fmt(v[1])])))+pn('🧾 ค่าใช้จ่ายแยกประเภท',table(['ประเภท','ยอด'],Object.entries(opx).sort((a,b)=>b[1]-a[1]).map(([k,v])=>[esc(k),fmt(v)])))+`</div>`+
+  `<div class="g2">`+pn('🏆 สินค้าขายดี',table(['สินค้า','จำนวน','ยอดขาย'],Object.entries(best).sort((a,b)=>b[1][1]-a[1][1]).slice(0,5).map(([k,v])=>[esc(k),fmt(v[0]),fmt(v[1])])))+pn('🧾 ค่าใช้จ่ายแยกประเภท',table(['ประเภท','ยอด'],Object.entries(opx).sort((a,b)=>b[1]-a[1]).map(([k,v])=>[esc(k),fmt(v)])))+pn('💸 ส่วนลด (เดือนนี้)',table(['รายการ','ยอด'],[['ให้ลูกค้า (ขาย)',fmt(saleDisc)],['ได้รับจากซื้อ',fmt(buyDisc)]]))+`</div>`+
   pn('🔔 สินค้าใกล้หมด',table(['สินค้า','คงเหลือ'],Object.values(c.stock).filter(s=>s.q<=+s.min).map(s=>[esc(s.name),fmt(s.q)])))+`</div>`;
 }
 const chipsHtml=a=>a.map(([k,n,g])=>`<span class="chip">${esc(n)}<button type="button" class="cb" data-ce="${g}" data-k="${k}">✏️</button><button type="button" class="cb" data-cd="${g}" data-k="${k}">✖️</button></span>`).join('');
@@ -268,18 +290,20 @@ const PAGES=[
   const cats=S.pcats.map(k=>[k.id,k.name+' ('+k.code+')']);
   return card('🛒 บันทึกการซื้อเข้าคลัง',form('buy',field('วันที่','date','date',today(),'required')+select('หมวดหมู่สินค้า','cat',cats)+select('สินค้า','sku',[['','+ สินค้าใหม่']])+
     '<fieldset id="newp" style="display:contents">'+field('ชื่อสินค้าใหม่','name','text','','required')+field('หน่วยนับ','unit','text','ชิ้น')+field('เตือนเมื่อเหลือ','min','number',0)+'</fieldset>'+
-    field('จำนวน','qty','number','','required')+field('ราคาที่จ่ายรวม (บาท)','total','number','','required')+select('การจ่าย','pay',[...S.channels,['@ap','เครดิต (AP)'],['@cc','บัตรเครดิต'],['@open','สต๊อคตั้งต้น (ไม่จ่ายเงิน)']])+creditFields()))+
-  card('🕘 ประวัติการซื้อ',table(['วันที่','SKU','สินค้า','จำนวน','ทุน/หน่วย','รวม','จ่าย','ต้นทุนเฉลี่ย',''],latest(S.buys).map(b=>[dt(b.date),esc(b.sku),esc(c.stock[b.sku]?.name),fmt(b.qty),fmt(b.cost),fmt(b.qty*b.cost),payName(b.pay),fmt(c.stock[b.sku]?.avg),act('buys',b.id)])))
+    field('จำนวน','qty','number','','required')+field('ราคารวมก่อนส่วนลด (บาท) พิมพ์สูตรได้ เช่น 150*3','gross','text','','required class="calc"')+
+    select('ส่วนลด','discType',[['none','ไม่มีส่วนลด'],['amt','ลดเป็นบาท'],['pct','ลดเป็น %']])+field('มูลค่าส่วนลด','discVal','text',0,'class="calc"')+
+    select('การจ่าย','pay',[...S.channels,['@ap','เครดิต (AP)'],['@cc','บัตรเครดิต'],['@open','สต๊อคตั้งต้น (ไม่จ่ายเงิน)']])+creditFields()))+
+  card('🕘 ประวัติการซื้อ',table(['วันที่','SKU','สินค้า','จำนวน','ทุน/หน่วย','ส่วนลด','รวมสุทธิ','จ่าย','ต้นทุนเฉลี่ย',''],latest(S.buys).map(b=>[dt(b.date),esc(b.sku),esc(c.stock[b.sku]?.name),fmt(b.qty),fmt(b.cost),fmt(b.discAmt||0),fmt(b.qty*b.cost),payName(b.pay),fmt(c.stock[b.sku]?.avg),act('buys',b.id)])))
 }],
 ['คลังสินค้า',c=>card('📦 สินค้าคงคลัง (เพิ่มสินค้าได้ที่หน้าซื้อสินค้า)',table(['SKU','หมวดหมู่','ชื่อ','คงเหลือ','หน่วย','ต้นทุนเฉลี่ย','มูลค่า','ขายแล้ว',''],byS().map(i=>{const s=c.stock[i.sku];return[esc(i.sku),esc(catName(i.cat)),esc(i.name),`<span class="${s.q<=+s.min?'bad':''}">${fmt(s.q)}</span>`,esc(i.unit),fmt(s.avg),fmt(s.q*s.avg),fmt(s.sold),del('items',i.id)]})))],
 ['รายรับ-จ่าย',c=>{
   const p=period(c,month),days={};
-  p.rows.forEach(x=>{const a=sum(x.lines,l=>l.qty*l.price);days[x.date]=(days[x.date]||0)+(x.type=='in'?a-c.cogs[x.id]:-a)});
+  p.rows.forEach(x=>{const a=saleTotal(x);days[x.date]=(days[x.date]||0)+(x.type=='in'?a-c.cogs[x.id]:-a)});
   let acc=0;const daily=Object.keys(days).sort().map(d=>{acc+=days[d];return[dt(d),fmt(days[d]),fmt(acc)]});
-  return card('📝 บันทึกรายการ',form('sale',field('วันที่','date','date',today(),'required')+select('ประเภท','type',[['in','รายรับ'],['out','ค่าใช้จ่าย']])+select('รับ/จ่ายทาง','pay',[...S.channels,['@ar','ลูกหนี้ AR (รายรับ)'],['@ap','เจ้าหนี้ AP (จ่าย)'],['@cc','บัตรเครดิต (จ่าย)']])+creditFields()+field('จำนวนรายการในบิล','n','number',nLines,'id="n" min="1" max="30"')+'<div id="lines" class="row line"></div>'))+
+  return card('📝 บันทึกรายการ',form('sale',field('วันที่','date','date',today(),'required')+select('ประเภท','type',[['in','รายรับ'],['out','ค่าใช้จ่าย']])+select('รับ/จ่ายทาง','pay',[...S.channels,['@ar','ลูกหนี้ AR (รายรับ)'],['@ap','เจ้าหนี้ AP (จ่าย)'],['@cc','บัตรเครดิต (จ่าย)']])+creditFields()+field('จำนวนรายการในบิล','n','number',nLines,'id="n" min="1" max="30"')+'<div id="lines" class="row line"></div>'+select('ส่วนลดท้ายบิล','billDiscType',[['none','ไม่มี'],['amt','ลดเป็นบาท'],['pct','ลดเป็น %']])+field('มูลค่าส่วนลดท้ายบิล','billDiscVal','text',0,'class="calc"')))+
   `<div class="row"><label>เดือน<input type="month" id="month" value="${month}"></label></div><br>`+
   card('📅 กำไร/ขาดทุนสะสมรายวัน',table(['วันที่','กำไรวันนั้น','สะสมในเดือน'],daily))+
-  card('🧾 รายการ',table(['วันที่','ประเภท','รายละเอียด','ยอด','ช่องทาง',''],latest(p.rows).map(x=>[dt(x.date),x.type=='in'?'รายรับ':'จ่าย',x.lines.map(l=>esc(l.desc||c.stock[l.sku]?.name||l.cat)+' ×'+fmt(l.qty)).join(', '),fmt(sum(x.lines,l=>l.qty*l.price)),payName(x.pay),act('sales',x.id)])))
+  card('🧾 รายการ',table(['วันที่','ประเภท','รายละเอียด','ยอด','ช่องทาง',''],latest(p.rows).map(x=>[dt(x.date),x.type=='in'?'รายรับ':'จ่าย',x.lines.map(l=>esc(l.desc||c.stock[l.sku]?.name||l.cat)+' ×'+fmt(l.qty)).join(', '),fmt(saleTotal(x)),payName(x.pay),act('sales',x.id)])))
 }],
 ['Cash Flow',c=>{
   const byCh={};c.flow.forEach(f=>byCh[f.ch]=(byCh[f.ch]||0)+f.amt);
@@ -305,13 +329,28 @@ const PAGES=[
 }]];
 
 const skuOpts=pc=>[['',pc?'— เลือกสินค้า —':'ไม่ตัดสต๊อค'],...byS().filter(i=>i.cat==pc).map(i=>[i.sku,i.sku+' '+i.name])];
-function syncRow(r,sku){const s=r.querySelector('[name=sku]');s.innerHTML=opts(skuOpts(r.querySelector('[name=pc]').value));if(sku)s.value=sku}
+function syncRow(r,sku){const s=r.querySelector('[name=sku]');s.innerHTML=opts(skuOpts(r.querySelector('[name=pc]').value),sku)}
+// อ่าน/เขียนค่าของแต่ละแถวตามชื่อฟิลด์เสมอ ไม่อิงตำแหน่ง/จำนวนช่อง กันค่าเพี้ยนเวลาสลับ รายรับ<->รายจ่าย
+function readLines(){
+  return $$('#lines .line').map(r=>({
+    cat:r.querySelector('[name=cat]')?.value||'',
+    pc:r.querySelector('[name=pc]')?.value||'',
+    sku:r.querySelector('[name=sku]')?.value||'',
+    desc:r.querySelector('[name=desc]')?.value||'',
+    qty:r.querySelector('[name=qty]')?.value||'',
+    price:r.querySelector('[name=price]')?.value||'',
+    discType:r.querySelector('[name=discType]')?.value||'none',
+    discVal:r.querySelector('[name=discVal]')?.value||'0',
+  }));
+}
 function drawLines(){
-  const type=$('#sale [name=type]').value,old=$$('#lines .line').map(r=>[...r.querySelectorAll('input,select')].map(e=>e.value));
-  $('#lines').innerHTML=Array.from({length:nLines},()=>`<div class="row line">${select('หมวด','cat',S.cats[type])}${type=='in'?select('ตัดสต๊อค: หมวดสินค้า','pc',[['','ไม่ตัดสต๊อค'],...S.pcats.map(k=>[k.id,k.name])])+select('สินค้า','sku',[['','—']]):''}${field('รายละเอียด','desc')}${field('จำนวน','qty','number',1,'required')}${field('ราคา/หน่วย','price','number','','required')}</div>`).join('');
-  $$('#lines .line').forEach((r,i)=>{const el=[...r.querySelectorAll('input,select')],pc=r.querySelector('[name=pc]');
-    if(pc){pc.onchange=()=>syncRow(r);syncRow(r)}
-    if(old[i]&&old[i].length==el.length)el.forEach((e,j)=>{e.value=old[i][j];if(e===pc)syncRow(r)})});
+  const type=$('#sale [name=type]').value,old=readLines();
+  $('#lines').innerHTML=Array.from({length:nLines},(_,i)=>{
+    const o=old[i]||{};
+    return `<div class="row line">${select('หมวด','cat',S.cats[type],o.cat)}${type=='in'?select('ตัดสต๊อค: หมวดสินค้า','pc',[['','ไม่ตัดสต๊อค'],...S.pcats.map(k=>[k.id,k.name])],o.pc)+select('สินค้า','sku',skuOpts(o.pc||''),o.sku):''}${field('รายละเอียด','desc','text',o.desc||'')}${field('จำนวน','qty','number',o.qty||1,'required')}${field('ราคา/หน่วย','price','text',o.price||'','required class="calc"')}${select('ส่วนลดรายการ','discType',[['none','ไม่มี'],['amt','บาท'],['pct','%']],o.discType)}${field('มูลค่าส่วนลด','discVal','text',o.discVal||0,'class="calc"')}</div>`;
+  }).join('');
+  $$('#lines .line').forEach(r=>{const pc=r.querySelector('[name=pc]');if(pc)pc.onchange=()=>syncRow(r)});
+  wireCalc($('#lines'));
 }
 const FORM={buys:'buy',sales:'sale',parties:'party',debts:'debt'},TAB={buys:1,sales:3,debts:5,parties:6};
 function fillEdit(){
@@ -319,9 +358,9 @@ function fillEdit(){
   const e=f.elements,F=(n,v)=>{if(e[n]&&v!=null)e[n].value=v};
   f.insertAdjacentHTML('afterbegin','<div style="width:100%">✏️ กำลังแก้ไขรายการ <button type="button" id="cx">ยกเลิก</button></div>');
   $('#cx').onclick=()=>{EDIT=null;render()};
-  if(EDIT.list=='buys'){const it=S.items.find(i=>i.sku==r.sku);F('cat',it?.cat);e.cat.onchange();F('sku',r.sku);e.sku.onchange();F('date',r.date);F('qty',r.qty);F('total',+(r.qty*r.cost).toFixed(2));F('pay',r.pay);e.pay.onchange();F('party',r.party);F('days',r.days)}
-  else if(EDIT.list=='sales'){F('date',r.date);F('type',r.type);e.type.onchange();F('pay',r.pay);e.pay.onchange();F('party',r.party);F('days',r.days);
-    $$('#lines .line').forEach((row,i)=>{const l=r.lines[i],q=n=>row.querySelector('[name='+n+']');q('cat').value=l.cat;if(q('pc')){q('pc').value=S.items.find(x=>x.sku==l.sku)?.cat||'';syncRow(row,l.sku)}q('desc').value=l.desc||'';q('qty').value=l.qty;q('price').value=l.price})}
+  if(EDIT.list=='buys'){const it=S.items.find(i=>i.sku==r.sku);F('cat',it?.cat);e.cat.onchange();F('sku',r.sku);e.sku.onchange();F('date',r.date);F('qty',r.qty);F('gross',+(r.qty*r.cost+ +(r.discAmt||0)).toFixed(2));F('discType',r.discType||'none');F('discVal',r.discVal||0);F('pay',r.pay);e.pay.onchange();F('party',r.party);F('days',r.days)}
+  else if(EDIT.list=='sales'){F('date',r.date);F('type',r.type);e.type.onchange();F('pay',r.pay);e.pay.onchange();F('party',r.party);F('days',r.days);F('billDiscType',r.discType||'none');F('billDiscVal',r.discVal||0);
+    $$('#lines .line').forEach((row,i)=>{const l=r.lines[i],q=n=>row.querySelector('[name='+n+']');q('cat').value=l.cat;if(q('pc')){q('pc').value=S.items.find(x=>x.sku==l.sku)?.cat||'';syncRow(row,l.sku)}q('desc').value=l.desc||'';q('qty').value=l.qty;q('price').value=l.price;q('discType').value=l.discType||'none';q('discVal').value=l.discVal||0})}
   else if(EDIT.list=='parties')['nick','kind','name','addr','phone','tax','days'].forEach(k=>F(k,r[k]));
   else{F('date',r.date);F('kind',r.kind);e.kind.onchange();F('party',r.party);F('days',r.days);F('amt',r.amt)}
   f.scrollIntoView();
@@ -339,10 +378,12 @@ function render(){
   if(Object.keys(mg).length){S.buys.forEach(b=>b.sku=mg[b.sku]||b.sku);S.sales.forEach(s=>s.lines.forEach(l=>l.sku=mg[l.sku]||l.sku))}
   const c=calc(S);
   $('#nav').innerHTML=PAGES.map((p,i)=>`<button class="${i==tab?'on':''}" data-tab="${i}"><span>${['📊','🛒','📦','🧾','💰','🤝','⚙️'][i]}</span>${p[0]}</button>`).join('');
-  $('#main').innerHTML=PAGES[tab][1](c)+'<div style="text-align:center;font-size:12px;color:#9b96ad;margin-top:16px">© 2026 Smart Asst. ผู้ช่วยหลังบ้าน สงวนลิขสิทธิ์</div><div class="row"><button id="backup">⬇️ ดาวน์โหลดไฟล์สำรอง</button><label>กู้คืนจากไฟล์<input type="file" id="restore" accept=".json"></label></div>';
+  let pageHtml;try{pageHtml=PAGES[tab][1](c)}catch(ex){pageHtml='<section><h2>⚠️ แสดงผลหน้านี้ไม่ได้</h2><div>'+esc(ex.message||String(ex))+'</div><div>ลองกดแท็บอื่นแล้วกลับมาใหม่ หรือโหลดหน้าใหม่</div></section>'}
+  $('#main').innerHTML=pageHtml+'<div style="text-align:center;font-size:12px;color:#9b96ad;margin-top:16px">© 2026 Smart Asst. ผู้ช่วยหลังบ้าน สงวนลิขสิทธิ์</div><div class="row"><button id="backup">⬇️ ดาวน์โหลดไฟล์สำรอง</button><label>กู้คืนจากไฟล์<input type="file" id="restore" accept=".json"></label></div>';
   $$('[data-tab]').forEach(b=>b.onclick=()=>{tab=+b.dataset.tab;nLines=1;render()});
   if($('#month'))$('#month').onchange=e=>{month=e.target.value||month;render()};
   if($('#sale')){drawLines();$('#sale [name=type]').onchange=drawLines;$('#n').oninput=e=>{nLines=Math.min(30,Math.max(1,+e.target.value||1));drawLines()}}
+  wireCalc($('#main'));
   $$('[data-del]').forEach(b=>b.onclick=async()=>await ask('ลบรายการนี้?',true)&&commit(d=>{
     const k=b.dataset.del,x=d[k].find(r=>r.id==b.dataset.id);
     if(k=='items'&&(d.buys.some(r=>r.sku==x.sku)||d.sales.some(s=>s.lines.some(l=>l.sku==x.sku)))){say('สินค้านี้มีรายการซื้อ/ขายแล้ว ลบไม่ได้');return false}
@@ -361,6 +402,11 @@ function render(){
   bind('buy',(d,v)=>{
     if(!needParty(v))return false;
     if(!(+v.qty>0)){say('จำนวนต้องมากกว่า 0');return false}
+    const gross=+v.gross||0,dv=+v.discVal||0;
+    if(!(gross>0)){say('ราคารวมต้องมากกว่า 0');return false}
+    const discAmt=Math.max(0,Math.min(gross,v.discType=='amt'?dv:v.discType=='pct'?gross*dv/100:0));
+    const net=gross-discAmt;
+    if(!(net>0)){say('ยอดสุทธิหลังหักส่วนลดต้องมากกว่า 0');return false}
     const id=ed(d,'buys')||uid();let sku=v.sku;
     if(!sku){
       const name=v.name.trim();
@@ -370,7 +416,7 @@ function render(){
       sku=code+String(n).padStart(3,'0');
       d.items.push({id:uid(),sku,name,cat:v.cat,unit:v.unit,min:v.min,qty0:0,cost0:0});
     }
-    d.buys.push({id,date:v.date,sku,qty:+v.qty,cost:v.total/v.qty,pay:v.pay,party:v.party,days:v.days});
+    d.buys.push({id,date:v.date,sku,qty:+v.qty,cost:net/v.qty,discType:v.discType,discVal:dv,discAmt,pay:v.pay,party:v.party,days:v.days});
   });
   bind('pcat',(d,v)=>{
     const name=v.name.trim();if(!name)return false;
@@ -390,7 +436,7 @@ function render(){
     const need={};lines.forEach(l=>l.sku&&(need[l.sku]=(need[l.sku]||0)+ +l.qty));
     const st=calc(d).stock;
     for(const k in need)if(need[k]>st[k].q){say('สต๊อค '+k+' เหลือ '+st[k].q);return false}
-    d.sales.push({id,date:v.date,type:v.type,pay:v.pay,party:v.party,days:v.days,lines});
+    d.sales.push({id,date:v.date,type:v.type,pay:v.pay,party:v.party,days:v.days,discType:v.billDiscType,discVal:+v.billDiscVal||0,lines});
   });
   bind('costm',(d,v)=>{d.costMethod=v.costMethod;d.avgMonths=Math.max(0,parseInt(v.avgMonths)||0)});
   bind('catf',(d,v)=>{
